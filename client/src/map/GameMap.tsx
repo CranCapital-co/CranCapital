@@ -24,6 +24,7 @@ import { reducedMotion, useSettings, lowPowerDevice } from '../lib/settings';
 import type { WorldLayer } from '../world3d/WorldLayer';
 import { sound } from '../audio/sound';
 import { useWorldView, WORLD_ZOOM } from '../nations/worldView';
+import { installCameraRules } from './camera';
 const BASE_MAP_TIMEOUT = 10_000; // ms before we stop waiting for street-map tiles
 
 // Why the street map isn't showing: 'slow' (no tiles yet) or 'blocked'
@@ -121,6 +122,9 @@ export default function GameMap({ city, onReady, onPlace, onSurvey }: Props) {
     // Tell the world layers (and the Nation screen) about this map, and
     // whether we're zoomed out far enough to see countries.
     const far = () => map.getZoom() < WORLD_ZOOM;
+    // Tilt eases off over the world; away from the city you can't zoom
+    // into empty background.
+    installCameraRules(map, tileBounds(m.bbox), lowPower ? 60 : 70);
     useWorldView.getState().set({ map, zoomedOut: far() });
     map.on('zoom', () => {
       const z = far();

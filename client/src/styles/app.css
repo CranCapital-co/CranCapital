@@ -1,5 +1,5 @@
 /* Game screen layout */
-.boot { height: 100%; display: grid; place-items: center; }
+.boot { height: 100%; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
 .game { position: fixed; inset: 0; overflow: hidden; background: var(--bg); }
 .map-wrap { position: absolute; inset: 0; }
 .map-wrap .map, .game .map { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -374,13 +374,13 @@ details summary { cursor: pointer; color: var(--ink-2); }
 .head-start .hs-row > div { display: flex; flex-direction: column; gap: 2px; }
 
 /* The zoomed-out world: round, feathered edges, and "you are here". */
-.world-edge {
-  position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; border-radius: 50%;
-  --edge: #ffffff;
-  box-shadow: 0 0 0 300vmax var(--edge), inset 0 0 var(--feather, 40px) calc(var(--feather, 40px) * 0.55) var(--edge);
+/* The zoomed-out world: the page behind the map is the sea (so the map's
+   square edges vanish) and the screen's edges are feathered into it. */
+.map-wrap .map.world-out { background: #0d2633; }
+.world-vignette {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: radial-gradient(ellipse 72% 68% at 50% 50%, rgba(13, 38, 51, 0) 55%, rgba(13, 38, 51, 0.55) 80%, rgba(13, 38, 51, 0.95) 100%);
 }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .world-edge { --edge: var(--bg); } }
-:root[data-theme='dark'] .world-edge { --edge: var(--bg); }
 .here-marker {
   display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0;
   cursor: pointer; font: inherit; z-index: 3;

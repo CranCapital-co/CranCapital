@@ -2,9 +2,10 @@
 // tiles.openfreemap.org is blocked (school and work networks, some VPNs).
 //
 // For each launch city: every OpenFreeMap vector tile (OpenMapTiles schema,
-// OpenStreetMap data, ODbL) at zoom 12 to 14 that covers the area the map can
+// OpenStreetMap data, ODbL) at zoom 10 to 14 that covers the area the map can
 // show (the city's bbox plus the camera margin in GameMap). The map
-// over-zooms z14 for closer views. To keep the download small, each tile
+// over-zooms z14 for closer views. Zoom 10 and 11 show the country round the
+// city as you zoom out towards the world (water, parks, main roads, places). To keep the download small, each tile
 // keeps only what the game's map style draws:
 //   * layers the style uses (no house numbers, boundaries, peaks, airports);
 //   * names in the local language and English only (tiles carry dozens);
@@ -28,7 +29,7 @@ const OUT = path.join(ROOT, 'client/public/tiles');
 const TILEJSON = 'https://tiles.openfreemap.org/planet';
 // Must match the camera bounds in client/src/map/GameMap.tsx.
 export const MARGIN = { lng: 0.03, lat: 0.02 };
-const ZOOMS = [12, 13, 14];
+const ZOOMS = [10, 11, 12, 13, 14];
 
 // What the style (client/src/map/style.ts) uses.
 const LAYERS = new Set(['building', 'landcover', 'landuse', 'park', 'place', 'poi', 'transportation', 'transportation_name', 'water', 'water_name', 'waterway']);
@@ -44,6 +45,14 @@ const keepFeature = (layer, p) =>
 const OUTER_LAYERS = new Set(['landcover', 'landuse', 'park', 'place', 'transportation', 'water', 'water_name', 'waterway']);
 const MAJOR_ROADS = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'rail']);
 const keepOuter = (layer, p) => (layer === 'transportation' ? MAJOR_ROADS.has(p.class) : keepFeature(layer, p));
+// Zoom 10 and 11, seen on the way out to the world: lighter still.
+const LOW_LAYERS = new Set(['landcover', 'landuse', 'park', 'place', 'transportation', 'water', 'water_name']);
+const LOW_ROADS = new Set(['motorway', 'trunk', 'primary']);
+const LOW_PLACES = new Set(['city', 'town', 'suburb']);
+const keepLow = (layer, p) =>
+  layer === 'transportation' ? LOW_ROADS.has(p.class)
+  : layer === 'place' ? LOW_PLACES.has(p.class)
+  : keepFeature(layer, p);
 
 function readValue(buf) {
   const p = new Pbf(buf);
@@ -200,8 +209,9 @@ function lotGeometry(lot, z, x, y, extent) {
 }
 
 function slimTile(buf, outer = false, zxy = null) {
-  const layers = outer ? OUTER_LAYERS : LAYERS;
-  const keep = outer ? keepOuter : keepFeature;
+  const low = zxy && zxy[0] <= 11;
+  const layers = low ? LOW_LAYERS : outer ? OUTER_LAYERS : LAYERS;
+  const keep = low ? keepLow : outer ? keepOuter : keepFeature;
   const p = new Pbf(buf);
   const out = new Pbf();
   while (p.pos < p.length) {

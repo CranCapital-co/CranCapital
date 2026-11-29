@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { sound } from '../audio/sound';
 import { useIncome } from '../lib/income';
-import { supabase, rpc, retrying, DEV_LOGIN, devSignIn, BACKEND_READY, SUPABASE_URL, SUPABASE_KEY, AUTH_ERROR } from '../lib/supabase';
+import { supabase, rpc, retrying, withTimeout, DEV_LOGIN, devSignIn, BACKEND_READY, SUPABASE_URL, SUPABASE_KEY, AUTH_ERROR } from '../lib/supabase';
 import { useGame } from '../lib/store';
 import { subscribeUser, unsubscribeUser, leaveWorld, retrack } from '../lib/realtime';
 import { localTime } from '../lib/format';
@@ -255,10 +255,17 @@ export default function Play() {
       setBooting(false);
       return;
     }
-    supabase.auth.getSession().then(({ data }) => {
-      set({ session: data.session });
-      if (!data.session) setBooting(false);
-    });
+    // Reading the saved sign-in can mean refreshing it with the server: if
+    // that hangs (a slow or busy server), say so instead of spinning forever.
+    withTimeout(supabase.auth.getSession(), 12000, 'The sign-in server')
+      .then(({ data }) => {
+        set({ session: data.session });
+        if (!data.session) setBooting(false);
+      })
+      .catch((e) => {
+        setBootError(e.message);
+        setBooting(false);
+      });
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
       set({ session: s });
       if (!s) {
@@ -268,7 +275,7 @@ export default function Play() {
       }
     });
     return () => sub.subscription.unsubscribe();
-  }, [set, toast]);
+  }, [set, toast, retry]);
 
   // The game's catalogue (cities, goods, businesses): retried on flaky wifi.
   useEffect(() => {
@@ -396,10 +403,10 @@ export default function Play() {
       </div>
     );
   }
-  if (booting || (session && !me && !needsProfile)) return <div className="boot"><div className="spinner" /></div>;
+  if (booting || (session && !me && !needsProfile)) return <BootSpinner />;
   if (!session) return <SignIn />;
   if (needsProfile) return <Onboarding onDone={(m) => set({ me: m, needsProfile: false })} />;
-  if (!me || !catalog) return <div className="boot"><div className="spinner" /><span className="small muted">Loading your game…</span></div>;
+  if (!me || !catalog) return <BootSpinner label="Loading your game…" />;
   // First thing: the country you'll lead (first come, first served).
   if (!me.nation && !nationLater()) {
     return <NationPicker onDone={(m) => set({ me: m })} onLater={() => { setNationLater(); set({ me: { ...me } }); }} />;
@@ -514,5 +521,31 @@ function CityCard({ c, blurb, weather, online, disabled, onPick }: { c: any; blu
         <span className="chip green">{online} online now</span>
       </div>
     </button>
+  );
+}
+
+// The loading spinner. If loading drags on (a slow connection or a busy
+// server), it says so and offers a reload, so it never looks frozen.
+function BootSpinner({ label }: { label?: string }) {
+  const [slow, setSlow] = useState(0);
+  useEffect(() => {
+    const a = setTimeout(() => setSlow(1), 6000);
+    const b = setTimeout(() => setSlow(2), 20000);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(b);
+    };
+  }, []);
+  return (
+    <div className="boot">
+      <div className="spinner" />
+      {label && <span className="small muted">{label}</span>}
+      {slow >= 1 && <span className="small muted" role="status">The game server is slow to answer right now. Still trying…</span>}
+      {slow >= 2 && (
+        <button className="btn ghost small" onClick={() => location.reload()}>
+          Reload
+        </button>
+      )}
+    </div>
   );
 }

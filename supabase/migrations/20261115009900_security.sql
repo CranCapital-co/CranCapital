@@ -34,7 +34,11 @@ declare
   v_anon text[] := array[
     'get_catalog', 'world_stats', 'leaderboard', 'public_profile', 'board_list', 'board_post',
     'discord_directory', 'report_illegal_content', 'market_overview', 'market_good', 'market_quote', 'get_me',
-    'legal_info'
+    'legal_info',
+    -- Added by later migrations; listed here too, because the deploy re-runs
+    -- this pass after every migration and would otherwise take them away.
+    'city_weather', 'city_stats', 'map_businesses', 'decor_catalog', 'city_projects', 'renown_leaders',
+    'world_map', 'world_state', 'world_news', 'world_rankings', 'nation_info'
   ];
 begin
   for r in

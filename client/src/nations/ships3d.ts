@@ -16,9 +16,11 @@ export interface Ship3D {
   color: string; // the country's / owner's colour (funnel band, stripe)
   moving: boolean;
   seed: number;
+  prio?: number; // lower is shown first when ships would overlap (yours: 0)
 }
 
-export const SHIP3D_MIN_ZOOM = 3.6;
+// Models from here in (further out: a dot and a label).
+export const SHIP3D_MIN_ZOOM = 5;
 const MAX = 400;
 
 // Build a part: a box (w x h x l) at (x, y, z), coloured.
@@ -142,7 +144,7 @@ export class ShipLayer implements CustomLayerInterface {
   }
 
   set(ships: Ship3D[]) {
-    this.ships = ships;
+    this.ships = ships.map((s, i) => ({ s, i })).sort((a, b) => (a.s.prio ?? 5) - (b.s.prio ?? 5) || a.i - b.i).map((x) => x.s);
     this.map?.triggerRepaint();
   }
 
@@ -188,16 +190,33 @@ export class ShipLayer implements CustomLayerInterface {
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, matrix: ArrayLike<number>) {
     const z = this.map.getZoom();
     if (z < SHIP3D_MIN_ZOOM || z > 11 || !this.ships.length) return;
-    // About 30 px long at the zoom they appear, growing as you zoom in.
-    const px = Math.min(150, 44 + (z - SHIP3D_MIN_ZOOM) * 22);
-    const units = px / (512 * 2 ** z);
+    // About 20 px long at the zoom they appear, growing as you zoom in.
+    const px = Math.min(110, 20 + (z - SHIP3D_MIN_ZOOM) * 16);
+    const world = 512 * 2 ** z;
+    const units = px / world;
     const t = performance.now() / 1000;
     const counts = [0, 0];
     let wakes = 0;
+    // Never two ships on top of each other: a ship that would overlap one
+    // already placed (yours are placed first) waits until you zoom in.
+    const taken = new Map<string, [number, number][]>();
+    const room = px * 0.8;
+    const fits = (x: number, y: number) => {
+      const cx = Math.floor(x / room);
+      const cy = Math.floor(y / room);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (const [ox, oy] of taken.get(`${cx + dx},${cy + dy}`) ?? []) if (Math.hypot(ox - x, oy - y) < room) return false;
+      const key = `${cx},${cy}`;
+      if (!taken.has(key)) taken.set(key, []);
+      taken.get(key)!.push([x, y]);
+      return true;
+    };
     for (const s of this.ships) {
       const k = s.kind === 'war' ? 0 : 1;
       if (counts[k] >= MAX) continue;
       const mc = MercatorCoordinate.fromLngLat([s.lng, s.lat], 0);
+      if (!fits(mc.x * world, mc.y * world)) continue;
       // Model frame (y up, bow towards -z) to the map's (x east, y south,
       // z up): translate . scale(u, -u, u) . rotX(90deg) . heading . swell.
       const roll = Math.sin(t * 1.3 + s.seed) * 0.06;

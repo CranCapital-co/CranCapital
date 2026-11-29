@@ -1,13 +1,16 @@
 // The zoomed-out world's finishing touches, on the city map:
-//   * the world's square edges are rounded into a circle and feathered into
-//     the page, so you never see where the map simply stops;
+//   * the page behind the map turns to sea when you zoom out, so the map's
+//     square edges simply vanish, and the screen's edges are feathered into
+//     it. Both are drawn on the screen, not on the map, so they hold still
+//     however the camera tilts or turns;
 //   * a "you are here" marker on your city, so you always know where to
 //     zoom back in. Tap it to fly home.
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { useWorldView, WORLD_ZOOM } from './worldView';
 
-const MAX_LAT = 85.051129;
+// How strongly the screen's edges are feathered into the sea at a zoom.
+export const vignetteAt = (z: number) => Math.max(0, Math.min(1, (4.5 - z) / 2));
 
 export function WorldDecor({ home, name, onHome }: { home: [number, number]; name: string; onHome: () => void }) {
   const map = useWorldView((s) => s.map);
@@ -33,24 +36,14 @@ export function WorldDecor({ home, name, onHome }: { home: [number, number]; nam
     let raf = 0;
     const update = () => {
       raf = 0;
-      el.style.display = map.getZoom() < WORLD_ZOOM - 0.4 ? '' : 'none';
+      const z = map.getZoom();
+      el.style.display = z < WORLD_ZOOM - 0.4 ? '' : 'none';
+      map.getContainer().classList.toggle('world-out', z < WORLD_ZOOM - 2);
       const d = edge.current;
       if (!d) return;
-      const a = map.project([-180, MAX_LAT]);
-      const b = map.project([180, -MAX_LAT]);
-      const c = map.getContainer();
-      const W = c.clientWidth;
-      const H = c.clientHeight;
-      // Only when the edge of the world is on screen.
-      if (map.getZoom() > 5 || (a.x < -8 && a.y < -8 && b.x > W + 8 && b.y > H + 8)) {
-        d.style.display = 'none';
-        return;
-      }
-      d.style.display = '';
-      d.style.transform = `translate(${a.x}px, ${a.y}px)`;
-      d.style.width = `${b.x - a.x}px`;
-      d.style.height = `${b.y - a.y}px`;
-      d.style.setProperty('--feather', `${Math.max(24, Math.min(110, (b.x - a.x) * 0.07))}px`);
+      const v = vignetteAt(z);
+      d.style.opacity = String(v);
+      d.style.display = v > 0 ? '' : 'none';
     };
     const schedule = () => {
       if (!raf) raf = requestAnimationFrame(update);
@@ -63,7 +56,8 @@ export function WorldDecor({ home, name, onHome }: { home: [number, number]; nam
       map.off('move', schedule);
       map.off('resize', schedule);
       marker.remove();
+      map.getContainer().classList.remove('world-out');
     };
   }, [map, home[0], home[1], name]);
-  return <div ref={edge} className="world-edge" aria-hidden style={{ display: 'none' }} />;
+  return <div ref={edge} className="world-vignette" aria-hidden style={{ display: 'none' }} />;
 }

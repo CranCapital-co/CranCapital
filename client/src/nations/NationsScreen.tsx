@@ -8,7 +8,7 @@ import { Icon } from '../ui/Icon';
 import { Modal, Tabs, Loading, useApi } from '../ui/components';
 import type { TroopMap } from './WorldMap';
 import { cityName, goodName as catalogGood } from '../lib/store';
-import { useWorldMap, useWorldState, flag, fmtPop, fmtGdp, PERSONALITY, attackOf, oddsLabel, cargoOf, refreshFleets, type Upgrades, type WorldMapData } from './api';
+import { useWorldMap, useWorldState, onWorldNews, flag, fmtPop, fmtGdp, PERSONALITY, attackOf, oddsLabel, cargoOf, refreshFleets, type Upgrades, type WorldMapData } from './api';
 import { OverviewTab, MilitaryTab, ResearchTab, DiplomacyTab, WorldTab, UnitChips, type MyNation, type Ctx } from './NationTabs';
 import NationPicker from './NationPicker';
 import { useWorldView } from './worldView';
@@ -24,6 +24,19 @@ export default function NationsScreen({ onClose, initialSel }: { onClose: () => 
   const { data, error, retry } = useWorldMap();
   const world = useWorldState(20000);
   const { data: my, reload } = useApi(() => rpc<MyNation>('my_nation'), [me.nation], 15000);
+  // A battle anywhere may be yours: refresh your armies and land straight away.
+  useEffect(() => {
+    let t: any = 0;
+    const soon = () => {
+      clearTimeout(t);
+      t = setTimeout(reload, 600);
+    };
+    const offs = [onWorldNews('battle', soon), onWorldNews('news', soon)];
+    return () => {
+      clearTimeout(t);
+      offs.forEach((f) => f());
+    };
+  }, [reload]);
   // Where all the troops are (ships at sea come from the shared world view).
   const { data: troops } = useApi(() => rpc<TroopMap>('troop_map'), [me.nation], 20000);
   const ships: never[] = [];

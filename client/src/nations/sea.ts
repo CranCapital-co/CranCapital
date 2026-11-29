@@ -1,7 +1,7 @@
 // Sea lanes on the map. The grid (public/world/sea.bin.gz, built by
 // tools/world/sea.mjs) loads once; routes are worked out a few at a time
 // between frames (each takes a few tens of milliseconds) and kept.
-import { decodeGrid, coastCells, search, cellsTo, polyline, nearestSea, cellLng, cellLat, km, type SeaGrid } from './searoute';
+import { decodeGrid, coastCells, search, cellsTo, polyline, nearestSea, cellLng, cellLat, km, GW, GH, type SeaGrid } from './searoute';
 
 type Line = [number, number][];
 let gridP: Promise<SeaGrid | null> | null = null;
@@ -132,4 +132,86 @@ export function dockPoint(country: string, near: [number, number]): [number, num
   const p: [number, number] | null = best >= 0 ? [cellLng(best), cellLat(best)] : null;
   docks.set(country, p);
   return p;
+}
+
+// The part of a lane out at sea: without the short stubs that join it to
+// the coastline, so a ship setting out or arriving never sits on the shore.
+export function atSea(line: [number, number][]): [number, number][] {
+  const deg = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let a = 0;
+  let b = line.length;
+  if (b > 2 && deg(line[0], line[1]) < 0.2) a = 1;
+  if (b - a > 2 && deg(line[b - 2], line[b - 1]) < 0.2) b -= 1;
+  return a === 0 && b === line.length ? line : line.slice(a, b);
+}
+
+// Where a country's fleets ride at anchor: open water off its coast nearest
+// its centre, one spot per group (yours, allies', enemies'), each a sea cell
+// with water all round it, never on the land.
+const spots = new Map<string, [number, number][]>();
+export function dockSpots(country: string, near: [number, number], n: number): [number, number][] {
+  const g = grid;
+  if (!g) return [];
+  const key = `${country}:${n}`;
+  const hit = spots.get(key);
+  if (hit) return hit;
+  const coast = coastCells(g, country, near);
+  let c0 = -1;
+  let bd = Infinity;
+  for (const c of coast) {
+    const d = km(near, [cellLng(c), cellLat(c)]);
+    if (d < bd) {
+      bd = d;
+      c0 = c;
+    }
+  }
+  const out: [number, number][] = [];
+  if (c0 < 0) {
+    spots.set(key, out);
+    return out;
+  }
+  // Sea cells within a few cells of the dock, by how far out they are.
+  const depth = new Map<number, number>([[c0, 0]]);
+  const queue = [c0];
+  while (queue.length) {
+    const c = queue.shift()!;
+    const d = depth.get(c)!;
+    if (d >= 6) continue;
+    const x = c % GW;
+    const y = (c / GW) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const ny = y + dy;
+      if (ny < 0 || ny >= GH) continue;
+      const j = ny * GW + ((x + dx + GW) % GW);
+      if (g.water[j] && !depth.has(j)) {
+        depth.set(j, d + 1);
+        queue.push(j);
+      }
+    }
+  }
+  const open = (c: number) => {
+    const x = c % GW;
+    const y = (c / GW) | 0;
+    let w = 0;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const ny = y + dy;
+        if (ny >= 0 && ny < GH && g.water[ny * GW + ((x + dx + GW) % GW)]) w++;
+      }
+    return w; // 9: water all round
+  };
+  const ranked = [...depth.entries()]
+    .map(([c, d]) => ({ c, score: (open(c) === 9 ? 10 : open(c)) - d * 1.5 }))
+    .sort((a, b) => b.score - a.score);
+  const picked: number[] = [];
+  for (const { c } of ranked) {
+    if (picked.length >= n) break;
+    const x = c % GW;
+    const y = (c / GW) | 0;
+    if (picked.some((p) => Math.max(Math.abs((p % GW) - x), Math.abs(((p / GW) | 0) - y)) < 2)) continue;
+    picked.push(c);
+  }
+  for (const c of picked) out.push([cellLng(c), cellLat(c)]);
+  spots.set(key, out);
+  return out;
 }

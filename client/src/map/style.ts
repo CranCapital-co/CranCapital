@@ -114,7 +114,8 @@ export function mapStyle(p: Palette = LIGHT, bounds?: [number, number, number, n
     light: { anchor: 'viewport', color: '#fff6e5', intensity: 0.22, position: [1.3, 210, 35] },
     glyphs: LOCAL_GLYPHS,
     sources: {
-      ofm: { type: 'vector', tiles: [LOCAL_TILES], minzoom: 0, maxzoom: 14, ...(bounds ? { bounds } : {}), attribution: ATTRIBUTION },
+      // Zoom 10 and 11 show the country round the city; 12 to 14 the city.
+      ofm: { type: 'vector', tiles: [LOCAL_TILES], minzoom: 10, maxzoom: 14, ...(bounds ? { bounds } : {}), attribution: ATTRIBUTION },
     },
     layers: [
       { id: 'background', type: 'background', paint: { 'background-color': p.land } },
