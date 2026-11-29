@@ -8,7 +8,7 @@ import { LOCAL_GLYPHS } from '../map/style';
 import type { FleetMap, WorldMapData, WorldState, WorldShips, Waterway } from './api';
 import { WORLD_ZOOM } from './worldView';
 import { anchorOf, along } from './fleets';
-import { countryLane, dockPoint, loadSea, portLane } from './sea';
+import { atSea, countryLane, dockPoint, dockSpots, loadSea, portLane } from './sea';
 import { ShipLayer, SHIP3D_MIN_ZOOM, type Ship3D } from './ships3d';
 import { goodName } from '../lib/store';
 
@@ -174,13 +174,9 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
     const status = (w: Waterway) =>
       (w.policy === 'open' ? 'Open' : w.policy === 'toll' ? 'Toll $' + Math.round(w.toll / 1000).toLocaleString() : w.policy === 'allies' ? 'Allies only' : 'Closed')
       + (w.mine ? ' (yours)' : w.access === 'closed' && w.policy !== 'closed' ? ' (closed to you)' : '');
-    (m.getSource(P + 'waterways') as GeoJSONSource)?.setData({
-      type: 'FeatureCollection',
-      features: wws.map((w) => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: w.path }, properties: { policy: w.policy, canal: w.kind === 'canal' } })) as any,
-    });
     (m.getSource(P + 'waterway-pts') as GeoJSONSource)?.setData({
       type: 'FeatureCollection',
-      features: wws.map((w) => pt(w.lng, w.lat, { policy: w.policy, label: w.name + '\n' + status(w) + ' · ' + w.holder_name })) as any,
+      features: wws.map((w) => pt(w.lng, w.lat, { policy: w.policy, kind: w.kind, territory: w.territory, label: w.name + '\n' + status(w) + ' · ' + w.holder_name })) as any,
     });
     drawMoves();
   };
@@ -238,7 +234,12 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
       dots.push({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [a.lng + (bl - a.lng) * k, a.lat + (b.lat - a.lat) * k] },
-        properties: { kind, missile: mv.kind === 'missile', label: size != null ? `${mv.kind === 'missile' ? 'Missiles' : 'Army'} ${size} · ${Math.round(k * 100)}%` : '' },
+        properties: {
+          kind,
+          missile: mv.kind === 'missile',
+          // At 100% the battle is being fought (it takes a moment).
+          label: size != null ? `${mv.kind === 'missile' ? 'Missiles' : 'Army'} ${size} · ${k >= 1 ? (mv.kind === 'missile' ? 'Impact!' : mv.kind === 'move' ? 'Arriving' : 'Battle!') : `${Math.round(k * 100)}%`}` : '',
+        },
       });
     }
     // Ships: a label (and a dot) further out, a 3D model closer in.
@@ -251,27 +252,33 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
       const rel = relOf(f.nation);
       const k = prog(f.depart_at, f.arrive_at);
       lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: path }, properties: { kind: LANE[rel] } });
-      const len = lineLen(path);
+      // Ships sail the part out at sea (the lane is drawn to the coast).
+      const sail = atSea(path);
+      const len = lineLen(sail);
       const n = rel === 'mine' || rel === 'ally' ? String(f.qty) : '~' + f.qty;
       const label = `${byNation(s, f.nation)}: ${n} ${f.qty === 1 ? 'fleet' : 'fleets'}${f.troops ? ` · ${f.troops} troops` : ''}`;
       const ships = f.qty >= 10 ? 3 : f.qty >= 3 ? 2 : 1;
       for (let i = 0; i < ships; i++) {
         // Escorts follow the flagship along the lane.
-        const [x, y, hdg] = along(path, Math.max(0, k - (i * 0.6) / Math.max(0.6, len)));
-        models.push({ lng: x, lat: y, hdg, kind: 'war', color: REL_COLOR[rel], moving: true, seed: f.id * 3 + i });
+        const [x, y, hdg] = along(sail, Math.max(0, k - (i * 0.6) / Math.max(0.6, len)));
+        models.push({ lng: x, lat: y, hdg, kind: 'war', color: REL_COLOR[rel], moving: true, seed: f.id * 3 + i, prio: rel === 'mine' ? 0 : rel === 'other' ? 3 : 1 });
         if (i === 0) shipLabels.push(pt(x, y, { label, rel, ship: 'war' }));
       }
     }
     (fl?.docked ?? []).forEach((d, i) => {
       const t = byId.current.get(d.t);
       if (!t) return;
-      const at = dockPoint(d.t, [t.lng, t.lat]) ?? anchorOf(d.t, t.lat, t.lng);
-      const shift = ({ mine: 0, ally: 0.35, enemy: 0.7 } as const)[d.rel] ?? 0;
+      // At anchor in open water off the coast: one spot each for yours,
+      // your allies' and enemy fleets, the ships in a tight group within it.
+      const slot = ({ mine: 0, ally: 1, enemy: 2 } as const)[d.rel as 'mine' | 'ally' | 'enemy'] ?? 0;
+      const spots = dockSpots(d.t, [t.lng, t.lat], 3);
+      const at = spots[slot] ?? spots[0] ?? dockPoint(d.t, [t.lng, t.lat]) ?? anchorOf(d.t, t.lat, t.lng);
       const ships = d.qty >= 10 ? 3 : d.qty >= 3 ? 2 : 1;
+      const group = [[0, 0], [0.07, -0.05], [-0.07, -0.05]];
       for (let j = 0; j < ships; j++) {
-        models.push({ lng: at[0] + shift + j * 0.22, lat: at[1] - j * 0.12, hdg: 60 + ((i * 47) % 90), kind: 'war', color: REL_COLOR[d.rel], moving: false, seed: i * 7 + j });
+        models.push({ lng: at[0] + group[j][0], lat: at[1] + group[j][1], hdg: 60 + ((i * 47) % 90), kind: 'war', color: REL_COLOR[d.rel], moving: false, seed: i * 7 + j, prio: d.rel === 'mine' ? 0 : 2 });
       }
-      shipLabels.push(pt(at[0] + shift, at[1], { label: `${d.rel === 'enemy' ? '~' : ''}${d.qty} ${d.qty === 1 ? 'fleet' : 'fleets'} in port`, rel: d.rel, ship: 'war' }));
+      shipLabels.push(pt(at[0], at[1], { label: `${d.rel === 'enemy' ? '~' : ''}${d.qty} ${d.qty === 1 ? 'fleet' : 'fleets'} in port`, rel: d.rel, ship: 'war' }));
     });
     // Everyone's cargo ships, port to port, with whose they are and what they carry.
     const meNo = latest.current.meNo;
@@ -281,8 +288,8 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
       const yours = c.owner_no === meNo;
       const k = prog(c.depart_at, c.arrive_at);
       lines.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: path }, properties: { kind: yours ? 'mine' : 'ship' } });
-      const [x, y, hdg] = along(path, k);
-      models.push({ lng: x, lat: y, hdg, kind: 'cargo', color: yours ? '#f5c451' : '#e8eef2', moving: true, seed: c.id });
+      const [x, y, hdg] = along(atSea(path), k);
+      models.push({ lng: x, lat: y, hdg, kind: 'cargo', color: yours ? '#f5c451' : '#e8eef2', moving: true, seed: c.id, prio: yours ? 0 : 4 });
       shipLabels.push(pt(x, y, { label: `${yours ? 'Your ship' : c.owner}: ${Number(c.qty).toLocaleString()} ${goodLabel(c.good)}`, rel: yours ? 'mine' : 'cargo', ship: 'cargo' }));
     }
     (m.getSource(P + 'fleets') as GeoJSONSource)?.setData({ type: 'FeatureCollection', features: shipLabels });
@@ -333,6 +340,8 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
       const far = () => m.getZoom() < WORLD_ZOOM + 0.3;
       const onClick = (e: any) => {
         if (!far()) return;
+        const ww = m.getLayer(P + 'waterway-icons') ? m.queryRenderedFeatures(e.point, { layers: [P + 'waterway-icons'] })[0] : null;
+        if (ww?.properties?.territory) return onSelectRef.current?.(String(ww.properties.territory));
         const f = m.queryRenderedFeatures(e.point, { layers: [P + 'fill'] })[0];
         onSelectRef.current?.(f ? String(f.properties?.id) : null);
       };
@@ -400,6 +409,8 @@ export default function WorldMap({ map: data, shapes, state, me, selected, onSel
     const ro = new ResizeObserver(() => m.resize());
     ro.observe(el.current);
     m.on('click', (e) => {
+      const ww = m.getLayer(P + 'waterway-icons') ? m.queryRenderedFeatures(e.point, { layers: [P + 'waterway-icons'] })[0] : null;
+      if (ww?.properties?.territory) return onSelectRef.current?.(String(ww.properties.territory));
       const f = m.queryRenderedFeatures(e.point, { layers: [P + 'fill'] })[0];
       onSelectRef.current?.(f ? String(f.properties?.id) : null);
     });
@@ -466,7 +477,6 @@ function worldStyle(P: string, attached: boolean) {
           [P + 'battles']: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
           [P + 'troops']: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
           [P + 'fleets']: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
-          [P + 'waterways']: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
           [P + 'waterway-pts']: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
         };
   const layers: any[] = [
@@ -504,15 +514,29 @@ function worldStyle(P: string, attached: boolean) {
             layout: { 'icon-image': 'cc-ship', 'icon-size': ['interpolate', ['linear'], ['zoom'], 1, 0.55, 4, 0.9], 'icon-rotate': ['get', 'hdg'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true },
           },
           {
-            // The vital waterways: the channel (a canal drawn across the land it cuts).
-            id: P + 'waterway-lines', type: 'line', source: P + 'waterways', minzoom: 2,
-            layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': WATERWAY_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 2, 1.5, 6, 4], 'line-opacity': 0.85 },
+            // The vital waterways: a glow in the colour of who may pass...
+            id: P + 'waterway-glow', type: 'circle', source: P + 'waterway-pts', minzoom: 1.5,
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 1.5, 10, 4, 18, 7, 30],
+              'circle-color': WATERWAY_COLOR, 'circle-opacity': 0.28, 'circle-blur': 0.85,
+            },
+          },
+          {
+            // ...and a badge: an anchor for a strait, lock gates for a canal,
+            // with a coin, a shield or a no-entry sign for tolls, allies only
+            // or closed. Tap it for the country that holds it.
+            id: P + 'waterway-icons', type: 'symbol', source: P + 'waterway-pts', minzoom: 1.5,
+            layout: {
+              'icon-image': ['concat', 'cc-ww-', ['get', 'kind'], '-', ['get', 'policy']],
+              'icon-size': ['interpolate', ['linear'], ['zoom'], 1.5, 0.55, 4, 0.85, 7, 1.15],
+              'icon-allow-overlap': true, 'icon-ignore-placement': true,
+            },
           },
           {
             id: P + 'waterway-labels', type: 'symbol', source: P + 'waterway-pts', minzoom: 2.6,
             layout: {
-              'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 1.4],
+              'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-anchor': 'top',
+              'text-offset': ['interpolate', ['linear'], ['zoom'], 2.6, ['literal', [0, 1.3]], 7, ['literal', [0, 1.9]]],
               'text-allow-overlap': true, 'text-max-width': 14,
             },
             paint: { 'text-color': WATERWAY_COLOR, 'text-halo-color': 'rgba(8,20,28,0.9)', 'text-halo-width': 1.4 },
@@ -533,7 +557,8 @@ function worldStyle(P: string, attached: boolean) {
               'text-size': ['interpolate', ['linear'], ['zoom'], 2.2, 9.5, 5, 11.5],
               'text-anchor': 'top',
               'text-offset': ['interpolate', ['linear'], ['zoom'], 3, ['literal', [0, 0.6]], SHIP3D_MIN_ZOOM, ['literal', [0, 1.6]], 8, ['literal', [0, 3.2]]],
-              'text-allow-overlap': true, 'symbol-sort-key': ['match', ['get', 'rel'], 'mine', 0, 'enemy', 1, 'ally', 2, 3],
+              // Labels that would overlap give way (yours win), and show as you zoom in.
+              'text-allow-overlap': false, 'text-padding': 4, 'symbol-sort-key': ['match', ['get', 'rel'], 'mine', 0, 'enemy', 1, 'ally', 2, 3],
             },
             paint: {
               'text-color': ['match', ['get', 'rel'], 'mine', '#ffe39a', 'ally', '#cfe6ff', 'enemy', '#ffb3a8', '#e8eef2'],
@@ -579,14 +604,16 @@ function worldStyle(P: string, attached: boolean) {
         ];
   if (attached) {
     for (const l of layers) {
+      // The world is solid down to zoom 9.6, then fades out by 10.9 over the
+      // map of the country round your city (which starts at zoom 10).
       if (l.type === 'background') {
-        l.paint = { ...l.paint, 'background-opacity': ['interpolate', ['linear'], ['zoom'], WORLD_ZOOM - 3.5, 1, WORLD_ZOOM, 0.35, WORLD_ZOOM + 0.6, 0] };
-        l.maxzoom = WORLD_ZOOM + 0.7;
+        l.paint = { ...l.paint, 'background-opacity': ['interpolate', ['linear'], ['zoom'], WORLD_ZOOM - 1.9, 1, WORLD_ZOOM - 0.6, 0] };
+        l.maxzoom = WORLD_ZOOM - 0.5;
       } else {
-        l.maxzoom = WORLD_ZOOM + 0.6;
+        l.maxzoom = WORLD_ZOOM - 0.5;
       }
       // Countries fade gradually as you come down towards the city.
-      if (l.type === 'fill') l.paint = { ...l.paint, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], WORLD_ZOOM - 5, 0.88, WORLD_ZOOM - 1.5, 0.35, WORLD_ZOOM + 0.5, 0] };
+      if (l.type === 'fill') l.paint = { ...l.paint, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], WORLD_ZOOM - 4.5, 0.88, WORLD_ZOOM - 1.9, 0.6, WORLD_ZOOM - 0.6, 0] };
     }
   }
   return { sources, layers };
@@ -611,6 +638,8 @@ function addMapImages(m: MLMap) {
   };
   const opts = { stretchX: [[9, 15]] as [number, number][], stretchY: [[9, 15]] as [number, number][], content: [6, 6, 18, 18] as [number, number, number, number] };
   if (m.hasImage('cc-ship')) return;
+  for (const kind of ['canal', 'strait'] as const)
+    for (const policy of ['open', 'toll', 'allies', 'closed'] as const) m.addImage(`cc-ww-${kind}-${policy}`, waterwayBadge(kind, policy), { pixelRatio: 2 });
   m.addImage('cc-badge-mine', badge('#f5c451', '#7a5a12'), opts);
   m.addImage('cc-badge-ally', badge('#2f78b7', '#cfe6ff'), opts);
   m.addImage('cc-badge-enemy', badge('#c2412c', '#ffd0c8'), opts);
@@ -636,4 +665,144 @@ function addMapImages(m: MLMap) {
   g.fillStyle = '#f5c451';
   g.fillRect(10, 31, 8, 3);
   m.addImage('cc-ship', { width: 28, height: 40, data: new Uint8Array(g.getImageData(0, 0, 28, 40).data.buffer) }, { pixelRatio: 2 });
+}
+
+// A vital waterway's badge, 36 px: a ring in the colour of who may pass, an
+// anchor (a strait) or a pair of lock gates (a canal), and a mark for a toll
+// (a coin), allies only (a shield) or closed (no entry).
+const WW_RING = { open: '#5fd0ff', toll: '#f5c451', allies: '#ff9f43', closed: '#ff5a4a' } as const;
+function waterwayBadge(kind: 'canal' | 'strait', policy: keyof typeof WW_RING) {
+  const S = 72;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const g = c.getContext('2d')!;
+  const ring = WW_RING[policy];
+  const cx = 34;
+  const cy = 34;
+  // Disc: deep sea, lighter at the top.
+  const grad = g.createLinearGradient(0, 6, 0, 62);
+  grad.addColorStop(0, '#1f5a78');
+  grad.addColorStop(1, '#0a2433');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(cx, cy, 26, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 5;
+  g.strokeStyle = ring;
+  g.stroke();
+  g.lineWidth = 1.5;
+  g.strokeStyle = 'rgba(0,0,0,0.55)';
+  g.beginPath();
+  g.arc(cx, cy, 29, 0, Math.PI * 2);
+  g.stroke();
+  // Waves along the bottom of the disc.
+  g.save();
+  g.beginPath();
+  g.arc(cx, cy, 23.5, 0, Math.PI * 2);
+  g.clip();
+  g.strokeStyle = 'rgba(160, 220, 255, 0.55)';
+  g.lineWidth = 2;
+  for (const wy of [47, 53]) {
+    g.beginPath();
+    for (let x = 8; x <= 62; x += 1) g.lineTo(x, wy + Math.sin((x + wy) / 3.2) * 1.6);
+    g.stroke();
+  }
+  g.restore();
+  g.strokeStyle = '#ffffff';
+  g.fillStyle = '#ffffff';
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  if (kind === 'strait') {
+    // Anchor.
+    g.lineWidth = 3.4;
+    g.beginPath();
+    g.arc(cx, 17, 4, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(cx, 21);
+    g.lineTo(cx, 47);
+    g.moveTo(cx - 9, 27);
+    g.lineTo(cx + 9, 27);
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, 34, 13, Math.PI * 0.18, Math.PI * 0.82);
+    g.stroke();
+    for (const sx of [-1, 1]) {
+      const ax = cx + sx * 13 * Math.cos(Math.PI * 0.18);
+      const ay = 34 + 13 * Math.sin(Math.PI * 0.18);
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(ax + sx * 4, ay - 5);
+      g.lineTo(ax - sx * 1, ay - 4);
+      g.closePath();
+      g.fill();
+    }
+  } else {
+    // A canal: a ship passing between two banks (inside the ring).
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, 23.5, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = '#d9c38a';
+    g.beginPath();
+    g.moveTo(cx - 26, 6);
+    g.lineTo(cx - 8, 6);
+    g.lineTo(cx - 8, 62);
+    g.lineTo(cx - 26, 62);
+    g.closePath();
+    g.fill();
+    g.beginPath();
+    g.moveTo(cx + 8, 6);
+    g.lineTo(cx + 26, 6);
+    g.lineTo(cx + 26, 62);
+    g.lineTo(cx + 8, 62);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#3f9fd0';
+    g.fillRect(cx - 8, 6, 16, 56);
+    // The ship, bow up, in white with a red stripe.
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.moveTo(cx, 17);
+    g.quadraticCurveTo(cx + 6, 24, cx + 5, 46);
+    g.lineTo(cx - 5, 46);
+    g.quadraticCurveTo(cx - 6, 24, cx, 17);
+    g.fill();
+    g.fillStyle = '#e3694d';
+    g.fillRect(cx - 4, 33, 8, 4);
+    g.restore();
+  }
+  // The mark, bottom right.
+  if (policy !== 'open') {
+    const mx = 55;
+    const my = 55;
+    g.beginPath();
+    g.arc(mx, my, 11, 0, Math.PI * 2);
+    g.fillStyle = policy === 'toll' ? '#f5c451' : policy === 'allies' ? '#ff9f43' : '#e0412f';
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = '#0a1820';
+    g.stroke();
+    g.fillStyle = policy === 'toll' ? '#3a2a00' : '#ffffff';
+    if (policy === 'toll') {
+      g.font = 'bold 15px sans-serif';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText('$', mx, my + 1);
+    } else if (policy === 'allies') {
+      g.beginPath();
+      g.moveTo(mx, my - 7);
+      g.lineTo(mx + 6, my - 4);
+      g.lineTo(mx + 5, my + 3);
+      g.lineTo(mx, my + 7);
+      g.lineTo(mx - 5, my + 3);
+      g.lineTo(mx - 6, my - 4);
+      g.closePath();
+      g.fill();
+    } else {
+      g.fillRect(mx - 6, my - 2, 12, 4);
+    }
+  }
+  return { width: S, height: S, data: new Uint8Array(g.getImageData(0, 0, S, S).data.buffer) };
 }

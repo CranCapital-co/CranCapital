@@ -134,6 +134,7 @@ function loadShared() {
     .then((s) => {
       shared = s;
       subs.forEach((x) => x.set(s));
+      scheduleArrivals(s);
     })
     .catch(() => {})
     .finally(() => {
@@ -141,6 +142,44 @@ function loadShared() {
     });
   return inflight;
 }
+// Battles the moment troops arrive: when a march reaches 100%, ask the
+// server to fight anything that's due (it doesn't wait for its minute job),
+// then show the result. Backs off if nothing changes.
+let arrivalTimer: any = 0;
+let lastResolve = 0;
+let misses = 0;
+function scheduleArrivals(s: WorldState) {
+  clearTimeout(arrivalTimer);
+  if (!subs.size || !useGame.getState().session) return;
+  const now = Date.now();
+  const due = (s.moves ?? []).map((m) => new Date(m.arrive_at).getTime()).filter(Number.isFinite);
+  if (!due.length) {
+    misses = 0;
+    return;
+  }
+  const next = Math.min(...due);
+  if (next > now) misses = 0;
+  const wait = Math.max(next - now + 300, lastResolve + Math.min(60_000, 2500 * 2 ** misses) - now);
+  if (wait > 15 * 60_000) return; // the regular poll schedules it later
+  arrivalTimer = setTimeout(resolveDue, Math.max(0, wait));
+}
+async function resolveDue() {
+  if (document.hidden || !subs.size) return;
+  lastResolve = Date.now();
+  let n = 0;
+  try {
+    n = await rpc<number>('resolve_arrivals');
+  } catch {
+    /* the minute job fights it anyway */
+  }
+  misses = n > 0 ? 0 : misses + 1;
+  // Tell everything showing armies or land (as the server's broadcast would).
+  if (n > 0) worldBus.dispatchEvent(new CustomEvent('battle', { detail: { resolved: n } }));
+  loadShared();
+}
+// True once a march has reached its target and is waiting for its battle.
+export const arrived = (arriveAt: string, now = Date.now()) => new Date(arriveAt).getTime() <= now;
+
 function repoll() {
   clearInterval(pollTimer);
   if (!subs.size) return;
@@ -169,6 +208,7 @@ export function useWorldState(every = 15000, active = true) {
       subs.delete(id);
       repoll();
       if (!subs.size) {
+        clearTimeout(arrivalTimer);
         clearTimeout(soonTimer);
         newsOffs.forEach((f) => f());
         newsOffs = [];

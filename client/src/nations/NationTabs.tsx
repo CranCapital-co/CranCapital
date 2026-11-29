@@ -8,7 +8,7 @@ import { sound } from '../audio/sound';
 import { Icon } from '../ui/Icon';
 import { Confirm, useApi, Loading } from '../ui/components';
 import { refreshMe } from '../ui/common';
-import { flag, untilLong, refreshFleets, refreshWaterways, refreshWorldShips, useWaterways, type WorldMapData, type WorldState, type UnitType, type Upgrades, type UpgradeTrack, type Waterway } from './api';
+import { arrived, flag, untilLong, refreshFleets, refreshWaterways, refreshWorldShips, useWaterways, type WorldMapData, type WorldState, type UnitType, type Upgrades, type UpgradeTrack, type Waterway } from './api';
 import type { TroopMap } from './WorldMap';
 
 export interface MyNation {
@@ -106,7 +106,7 @@ export function OverviewTab({ my, reload, name }: Ctx) {
           {my.incoming.map((m) => (
             <div key={m.id} className="row between small">
               <span>{name(m.nation)}: about {num(m.size)} units → <b>{name(m.to)}</b></span>
-              <span className="chip red tnum">{until(m.arrive_at)}</span>
+              <span className="chip red tnum">{arrived(m.arrive_at) ? 'Battle!' : until(m.arrive_at)}</span>
             </div>
           ))}
         </section>
@@ -217,7 +217,11 @@ export function MilitaryTab({ my, map, reload, name, sendFrom, select }: Ctx) {
               <button key={a.id} className="stack army-row" onClick={() => select(a.to)}>
                 <span className="row between small">
                   <span>{name(a.from)} → <b>{name(a.to)}</b> <span className={`chip ${a.kind === 'move' ? '' : 'red'}`}>{a.kind === 'move' ? 'moving' : a.kind}</span></span>
-                  <span className="tnum">{until(a.arrive_at)}</span>
+                  {arrived(a.arrive_at) ? (
+                    <span className={`chip ${a.kind === 'move' ? '' : 'red'} battle-now`}>{a.kind === 'move' ? 'Arriving' : a.kind === 'missile' ? 'Impact!' : 'Battle!'}</span>
+                  ) : (
+                    <span className="tnum">{until(a.arrive_at)}</span>
+                  )}
                 </span>
                 <Bar value={k * 100} tone={a.kind === 'move' ? 'var(--sky)' : 'var(--coral)'} />
                 <UnitChips units={a.units} types={map.units} />

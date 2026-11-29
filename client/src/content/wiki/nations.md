@@ -39,7 +39,7 @@ If you step down, you can lead again after 12 hours. If you are away for 14 days
 - **Sea routes:** fleets and cargo ships sail real sea lanes around the land, from coast to coast, never across it. A voyage's distance is the length of its sea route, so sailing round a continent takes longer than the straight line would suggest. The Send troops window shows the route's distance, the waterways on the way and any tolls.
 - **Ships on the map:** everyone's warships and cargo ships at sea are on the world map, with the route they sail. Further out they're a dot and a label (whose they are, and how many or what they carry); zoom in and each becomes a little 3D ship, rocking on the swell with its wake behind it. Your fleets in port ride at anchor off your coast.
 - **Allies overseas:** an ally's troops only help defend your land if they can get there: from land next to it, or with a navy (3 fleets or more). To send troops to an ally across the sea, send fleets with them or have a navy.
-- **Battles:** your attack is compared with their defence (troops, local militia and forts). The stronger side wins and loses less. Attacking across the sea without a fleet costs 40% of your attack (troopships always sail with their fleet). A ground victory occupies the territory.
+- **Battles:** your attack is compared with their defence (troops, local militia and forts). The stronger side wins and loses less. Attacking across the sea without a fleet costs 40% of your attack (troopships always sail with their fleet). A ground victory occupies the territory. The battle is fought the moment your army reaches 100% (its label reads **Battle!** for that moment), and a captured territory turns your colour straight away.
 - **Odds:** the Send troops window shows them before you attack.
 - **War score:** grows with the land you occupy and the battles you win.
 - **Peace:** propose a white peace (everyone goes home), demand the land you hold, or demand reparations. You can also surrender, which gives the enemy what they hold and a quarter of your cash. A country that loses all its land falls. An agreed peace brings a 24-hour truce; surrendering or being conquered doesn't, so the fighting can carry on next door.
@@ -52,7 +52,7 @@ If you step down, you can lead again after 12 hours. If you are away for 14 days
 - **Manners matter.** Insults and threats lower relations (an aggressive government may denounce you on the spot). Pestering them with lots of messages wears out their patience. Compliments help a little each day, and gifts help a lot.
 - A country led by a player gets your message as a notification.
 
-**Vital waterways.** The Suez and Panama canals and the straits of Gibraltar, the Bosphorus, Hormuz, Bab-el-Mandeb, Malacca and Denmark are marked on the world map. Whoever holds the country one is in decides who may sail through, from the World tab:
+**Vital waterways.** The Suez and Panama canals and the straits of Gibraltar, the Bosphorus, Hormuz, Bab-el-Mandeb, Malacca and Denmark are marked on the world map with a badge: an anchor for a strait, a ship between two banks for a canal, its ring coloured by who may pass, with a coin for a toll, a shield for allies only and a no-entry sign when closed. Tap a badge to see the country that holds it. Whoever holds the country one is in decides who may sail through, from the World tab:
 
 - **Open:** everyone passes.
 - **Toll:** everyone pays a toll per ship (you set it, up to $100,000), paid to you; your allies pass free.
